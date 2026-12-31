@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-
+import { zipSync } from "fflate";
 const focusRing =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-developer";
 const focusRingLight =
@@ -370,8 +370,7 @@ function Picker() {
   const [showIntro, setShowIntro] = useState(false);
   const [pressingId, setPressingId] = useState(null);
   const [flash, setFlash] = useState("");
-
-  const zipFormRef = useRef(null);
+const [zipDone, setZipDone] = useState(0);
   const flashTimer = useRef(null);
   const press = useRef({ timer: null, x: 0, y: 0, fired: false });
 
@@ -561,11 +560,42 @@ function Picker() {
     } catch {}
   };
 
-  const startZip = () => {
+   const startZip = async () => {
     if (count < 2 || count > MAX_ZIP || zipping) return;
     setZipping(true);
-    zipFormRef.current?.submit();
-    setTimeout(() => setZipping(false), 8000);
+    setZipDone(0);
+    try {
+      const entries = {};
+      for (const [i, p] of chosen.entries()) {
+        const res = await fetch(
+          `/api/photo?folder=${encodeURIComponent(folder)}&id=${p.id}`,
+        );
+        if (!res.ok) throw new Error(`Gagal mengambil ${p.name}. Coba lagi.`);
+
+        // nama di dalam ZIP harus unik dan tanpa slash
+        const clean = p.name.replace(/[\\/]/g, "-");
+        let name = clean;
+        for (let n = 2; name in entries; n++) {
+          name = clean.replace(/(\.[^.]*)?$/, ` (${n})$1`);
+        }
+
+        entries[name] = new Uint8Array(await res.arrayBuffer());
+        setZipDone(i + 1);
+      }
+
+      const blob = new Blob([zipSync(entries, { level: 0 })], {
+        type: "application/zip",
+      });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "foto-pilihan.zip";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    } catch (e) {
+      showFlash(e.message);
+    } finally {
+      setZipping(false);
+    }
   };
 
   if (loading) {
@@ -726,22 +756,7 @@ function Picker() {
         })}
       </ul>
 
-      {/* form tersembunyi: ZIP diunduh lewat iframe supaya halaman tidak berpindah */}
-      <form
-        ref={zipFormRef}
-        method="post"
-        action="/api/zip"
-        target="zip-frame"
-        hidden
-      >
-        <input type="hidden" name="folder" value={folder ?? ""} />
-        <input
-          type="hidden"
-          name="ids"
-          value={JSON.stringify(chosen.map((p) => p.id))}
-        />
-      </form>
-      <iframe name="zip-frame" title="Unduhan ZIP" hidden tabIndex={-1} />
+     
 
       <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-sheet/95 backdrop-blur">
         <div className="mx-auto w-full max-w-6xl px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
@@ -819,8 +834,7 @@ function Picker() {
               role="status"
               className="mt-2 text-xs leading-relaxed text-muted"
             >
-              ZIP sedang disiapkan dan akan muncul di unduhan browser. Untuk
-              banyak foto, ini bisa butuh beberapa menit.
+                            Mengambil foto {zipDone} dari {count}. Jangan tutup halaman ini.
             </p>
           )}
           {notes.map((n) => (
