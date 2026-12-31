@@ -1,48 +1,53 @@
-const json = (data, status = 200) => Response.json(data, { status });
+const ID = /^[a-zA-Z0-9_-]+$/;
+const fail = (error, status) => Response.json({ error }, { status });
+
+async function listFolder(folderId, key) {
+  const files = [];
+  let pageToken = "";
+  do {
+    const params = new URLSearchParams({
+      q: `'${folderId}' in parents and mimeType contains 'image/' and trashed=false`,
+      fields: "nextPageToken,files(id,name)",
+      pageSize: "1000",
+      orderBy: "name",
+      key,
+    });
+    if (pageToken) params.set("pageToken", pageToken);
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    files.push(...(data.files ?? []));
+    pageToken = data.nextPageToken ?? "";
+  } while (pageToken);
+  return files;
+}
 
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (url.pathname.replace(/\/$/, "") !== "/api/drive") {
-      return env.ASSETS.fetch(req);
-    }
-    if (req.method !== "GET") return json({ error: "Method not allowed." }, 405);
+    const path = url.pathname.replace(/\/$/, "");
+    if (path !== "/api/drive" && path !== "/api/photo") return env.ASSETS.fetch(req);
 
-    const folderId = url.searchParams.get("folder");
-    if (!folderId || !/^[a-zA-Z0-9_-]+$/.test(folderId)) {
-      return json({ error: "Link folder tidak valid." }, 400);
-    }
+    const key = env.GOOGLE_DRIVE_API_KEY;
+    if (!key) return fail("API key belum diatur di server.", 500);
 
-    const apiKey = env.GOOGLE_DRIVE_API_KEY;
-    if (!apiKey) return json({ error: "API key belum diatur di server." }, 500);
+    const folder = url.searchParams.get("folder") ?? "";
+    if (!ID.test(folder)) return fail("Link folder tidak valid.", 400);
 
-    const files = [];
-    let pageToken = "";
+    const files = await listFolder(folder, key);
+    if (!files) return fail("Folder tidak ditemukan atau belum publik.", 404);
+    if (path === "/api/drive") return Response.json({ files });
 
-    do {
-      const params = new URLSearchParams({
-        q: `'${folderId}' in parents and mimeType contains 'image/' and trashed=false`,
-        fields: "nextPageToken,files(id,name)",
-        pageSize: "1000",
-        orderBy: "name",
-        key: apiKey,
-      });
-      if (pageToken) params.set("pageToken", pageToken);
+    // hanya foto di folder ini yang boleh diambil
+    const id = url.searchParams.get("id");
+    if (!files.some((f) => f.id === id)) return fail("Foto tidak ditemukan.", 404);
 
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`);
-      if (!res.ok) {
-        const message =
-          res.status === 404 || res.status === 403
-            ? "Folder tidak ditemukan atau belum diatur 'Anyone with the link'."
-            : "Gagal mengambil folder dari Google Drive.";
-        return json({ error: message }, res.status);
-      }
-
-      const data = await res.json();
-      files.push(...(data.files ?? []));
-      pageToken = data.nextPageToken ?? "";
-    } while (pageToken);
-
-    return json({ files });
+    const res = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${id}?alt=media&key=${key}`,
+    );
+    if (!res.ok) return fail("Gagal mengambil foto.", 502);
+    return new Response(res.body, {
+      headers: { "Content-Type": res.headers.get("Content-Type") ?? "image/jpeg" },
+    });
   },
 };
