@@ -1,5 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  output: 'export',               // hasil build masuk ke folder out/
+  images: { unoptimized: true },  // perlu kalau pakai next/image
+
   /* config options here */
   experimental: {
     agentFeedback: true,
