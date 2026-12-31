@@ -1,8 +1,11 @@
 {
   "name": "web-gw",
+  "main": "./worker/index.js",
   "compatibility_date": "2026-12-31",
   "assets": {
     "directory": "./out",
-    "not_found_handling": "404-page"
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
   }
 }
